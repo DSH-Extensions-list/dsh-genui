@@ -45,6 +45,11 @@ export const GENUI_LIMITS = {
   maxEditorChars: 12_000,
   maxEntityMetadata: 24,
   maxEntityActions: 8,
+  /** Social post previews: posts per X thread, images per post, text length. */
+  maxXThreadPosts: 25,
+  maxSocialImages: 4,
+  maxXPostText: 10_000,
+  maxLinkedInText: 6000,
   /** Maximum `quiz` options. */
   maxQuizOptions: 8,
   /** Maximum `steps` / `timeline` / `breadcrumb` / `keyvalue` entries. */
@@ -52,6 +57,9 @@ export const GENUI_LIMITS = {
   maxTimelineItems: 24,
   maxBreadcrumbItems: 12,
   maxKeyValuePairs: 24,
+  /** Maximum `schedule` / `gantt` top-level rows and items per group. */
+  maxScheduleRows: 60,
+  maxScheduleItemsPerGroup: 60,
   /** Maximum `file-tree` nesting. */
   maxTreeDepth: 6,
   /** Maximum `blocks` figure rows / cells per row. Cells are data, not nodes,
@@ -70,4 +78,8 @@ export const GENUI_LIMITS = {
   maxEChartArrayLen: 500,
   /** Maximum entries traversed while sanitizing an `echart` option. */
   maxEChartOptionNodes: 2000,
+  /** Maximum nesting depth of a `json` node value. Deeper payloads cannot be
+   *  serialized by the block fingerprints (`JSON.stringify`) or drawn by the
+   *  JSON tree without overflowing the stack. */
+  maxJsonDepth: 32,
 } as const

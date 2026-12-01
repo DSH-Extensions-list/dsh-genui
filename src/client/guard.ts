@@ -23,7 +23,7 @@ import {
   BADGE_TONES, BUTTON_TONES, CALLOUT_TONES, CARD_TONES, CHART_KINDS, CHOICE_MODES, COMPARE_MODES, COMPONENT_SCHEMAS, HERO_TONES, WHEN_OPS,
   DIAGRAM_EDGE_KINDS, DIAGRAM_KINDS, DIAGRAM_NODE_TYPES, DIAGRAM_ROUTES, DIAGRAM_VARIANTS, POPOVER_PLACEMENTS, POPOVER_TRIGGERS,
   DATE_PICKER_MODES, ECHART_PRESETS, FILE_TYPES, GENUI_NATIVE_TYPES, GENUI_SPEC_SCHEMA, INPUT_TYPES, getComponentSchema,
-  ARROW_DIRS, BLOCKS_VARIANTS, BLOCK_CELL_TONES, ICON_TONES, MEDIA_ASPECT_RATIOS, MESH_SHAPES, PLOT_KINDS, PROGRESS_VARIANTS, ROW_JUSTIFY, TABLE_CELL_TYPES, TEXT_ALIGNS, TEXT_SIZES, TEXT_TONES,
+  ARROW_DIRS, BLOCKS_VARIANTS, LINKEDIN_DEVICES, BLOCK_CELL_TONES, ICON_TONES, MEDIA_ASPECT_RATIOS, MESH_SHAPES, PLOT_KINDS, PROGRESS_VARIANTS, ROW_JUSTIFY, TABLE_CELL_TYPES, TEXT_ALIGNS, TEXT_SIZES, TEXT_TONES,
 } from './genui-runtime/schema.ts'
 import type { ComponentFieldKind, ComponentRecordSchema, ComponentSchema } from './genui-runtime/schema.ts'
 import { normalizeGenuiSpec } from './genui-runtime/normalize.ts'
@@ -36,6 +36,7 @@ import { walkGenuiNodes } from './walk-spec.ts'
 import { color, enu, int, num, obj, opt, safeMediaSrc, str } from './genui-runtime/value-utils.ts'
 import { repairMap, validateMap } from './map-data.ts'
 import { isDatePickerValueValid, isIsoDate } from './date-picker.ts'
+import { repairSchedule, validateSchedule } from './schedule-data.ts'
 import { classifyLinkTarget } from './file-link.ts'
 import { buildComputedGraph, getComputedInputIds, getDuplicateComputedInputIds, getComputedTemplateScope, getComputedChildNodeScope } from './computed.ts'
 import type { ComputedTemplateScope, ComputedNodeScope } from './computed.ts'
@@ -456,6 +457,42 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
         ...opt('actions', actions),
       }
     }
+    case 'x-post': {
+      const author = repairSocialAuthor(v.author ?? v.user)
+      const rawPosts = Array.isArray(v.posts) ? v.posts : Array.isArray(v.tweets) ? v.tweets : Array.isArray(v.thread) ? v.thread : undefined
+      if (author === undefined || rawPosts === undefined) return null
+      const posts = rawPosts.slice(0, GENUI_LIMITS.maxXThreadPosts).flatMap(entry => {
+        const record = typeof entry === 'string' ? { text: entry } : obj(entry)
+        const text = str(record?.text ?? record?.content ?? record?.body, GENUI_LIMITS.maxXPostText)
+        if (record === undefined || text === undefined) return []
+        const images = repairSocialImages(record.images ?? record.media)
+        const quoteRecord = obj(record.quote)
+        const quoteText = str(quoteRecord?.text ?? quoteRecord?.content, GENUI_LIMITS.maxXPostText)
+        const quote = quoteRecord === undefined || quoteText === undefined ? undefined : {
+          text: quoteText,
+          ...opt('name', str(quoteRecord.name, 120)),
+          ...opt('handle', str(quoteRecord.handle, 60)),
+        }
+        return [{ text, ...opt('images', images), ...opt('quote', quote) }]
+      })
+      if (posts.length === 0) return null
+      return {
+        type: 'x-post', author, posts,
+        ...opt('timestamp', str(v.timestamp, 80)),
+        ...opt('limit', int(v.limit, 1, 25_000)),
+      }
+    }
+    case 'linkedin-post': {
+      const author = repairSocialAuthor(v.author ?? v.user)
+      const text = str(v.text ?? v.content ?? v.body, GENUI_LIMITS.maxLinkedInText)
+      if (author === undefined || text === undefined) return null
+      return {
+        type: 'linkedin-post', author, text,
+        ...opt('images', repairSocialImages(v.images ?? v.media)),
+        ...opt('device', enu(v.device, LINKEDIN_DEVICES)),
+        ...opt('timestamp', str(v.timestamp, 80)),
+      }
+    }
     case 'popover': {
       const label = str(v.label, 200)
       const content = str(v.content, GENUI_LIMITS.maxString)
@@ -592,13 +629,14 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       }
     }
     case 'select': {
-      const options = repairStrings(v.options, GENUI_LIMITS.maxOptions, GENUI_LIMITS.maxString)
+      const indices: number[] = []
+      const options = repairStrings(v.options, GENUI_LIMITS.maxOptions, GENUI_LIMITS.maxString, indices)
       if (options === undefined) return null
       return {
         type: 'select', options,
         ...opt('label', str(v.label, GENUI_LIMITS.maxString)),
         ...opt('action', str(v.action, 200)),
-        ...opt('selected', int(v.selected, 0, options.length - 1)),
+        ...opt('selected', repairOptionIndex(int(v.selected, 0, Array.isArray(v.options) ? v.options.length - 1 : 0), indices)),
         ...opt('id', str(v.id, 200)),
       }
     }
@@ -793,8 +831,11 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       return { type: 'diff', diffs }
     }
     case 'json': {
-      // Any JSON value is acceptable; only the node itself is validated.
-      if (!('value' in v)) return null
+      // Any JSON value is acceptable as long as the JSON tree can draw it:
+      // a deeper value overflows the block fingerprints (`JSON.stringify`) and
+      // the tree recursion at render time, so drop the node here instead of
+      // handing an unserializable payload to the renderer.
+      if (!('value' in v) || jsonValueTooDeep(v.value, GENUI_LIMITS.maxJsonDepth)) return null
       return { type: 'json', value: v.value }
     }
     case 'code': {
@@ -803,20 +844,20 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       return { type: 'code', code, ...opt('lang', str(v.lang, 64)) }
     }
     case 'radio': {
-      const options = repairStrings(v.options, GENUI_LIMITS.maxOptions, GENUI_LIMITS.maxString)
+      const indices: number[] = []
+      const options = repairStrings(v.options, GENUI_LIMITS.maxOptions, GENUI_LIMITS.maxString, indices)
       if (options === undefined) return null
       return {
         type: 'radio', options,
         ...opt('label', str(v.label, GENUI_LIMITS.maxString)),
-        ...opt('selected', int(v.selected, 0, options.length - 1)),
+        ...opt('selected', repairOptionIndex(int(v.selected, 0, Array.isArray(v.options) ? v.options.length - 1 : 0), indices)),
         ...opt('action', str(v.action, 200)),
         ...opt('group', str(v.group, 200)),
         // answer: option index (number) or label (string); out-of-range
         // indices are DROPPED (clamping would silently grade against the
         // wrong option)
-        ...opt('answer', typeof v.answer === 'number' && Number.isFinite(v.answer)
-          && v.answer >= 0 && v.answer < options.length
-          ? Math.trunc(v.answer)
+        ...opt('answer', typeof v.answer === 'number'
+          ? repairOptionIndex(v.answer, indices)
           : typeof v.answer === 'string' ? v.answer.slice(0, 512) : undefined),
         ...opt('explanation', str(v.explanation, GENUI_LIMITS.maxString)),
       }
@@ -906,6 +947,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       if (items === undefined) return null
       return { type: 'timeline', items }
     }
+    case 'schedule': case 'gantt': return repairSchedule(v)
     case 'file-tree': {
       const items = repairTree(v.items, GENUI_LIMITS.maxListItems, ctx)
       if (items === undefined) return null
@@ -977,23 +1019,77 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
 
 /* ---------------- per-type sub-repairers ---------------- */
 
-function repairStrings(v: unknown, cap: number, strCap: number): string[] | undefined {
+/** Author of a social post preview: a name is required, the rest is optional. */
+function repairSocialAuthor(value: unknown): { name: string; handle?: string; headline?: string; avatar?: string; verified?: boolean } | undefined {
+  const record = typeof value === 'string' ? { name: value } : obj(value)
+  const name = str(record?.name, 120)
+  if (record === undefined || name === undefined) return undefined
+  return {
+    name,
+    ...opt('handle', str(record.handle ?? record.username, 60)),
+    ...opt('headline', str(record.headline ?? record.title, 220)),
+    ...opt('avatar', safeMediaSrc(record.avatar ?? record.image)),
+    ...opt('verified', record.verified === true ? true : undefined),
+  }
+}
+
+/** Attached images: URL strings (or `{src}` records) under the `image` URL policy, at most four. */
+function repairSocialImages(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const images = value.flatMap(entry => {
+    const src = safeMediaSrc(typeof entry === 'string' ? entry : obj(entry)?.src)
+    return src === undefined ? [] : [src]
+  }).slice(0, GENUI_LIMITS.maxSocialImages)
+  return images.length === 0 ? undefined : images
+}
+
+/** Whether an untrusted JSON payload nests deeper than the JSON tree can show.
+ *  Iterative on purpose: the value is model input, so a recursive depth check
+ *  would just move the stack overflow into the guard itself. */
+function jsonValueTooDeep(value: unknown, limit: number): boolean {
+  const stack: Array<[unknown, number]> = [[value, 0]]
+  while (stack.length > 0) {
+    const [current, depth] = stack.pop()!
+    if (depth > limit) return true
+    if (Array.isArray(current)) {
+      for (const entry of current) stack.push([entry, depth + 1])
+    } else if (current !== null && typeof current === 'object') {
+      for (const entry of Object.values(current)) stack.push([entry, depth + 1])
+    }
+  }
+  return false
+}
+
+/** Keep numeric selections tied to their original option, never its successor. */
+function repairOptionIndex(value: unknown, indices: readonly number[]): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined
+  const repaired = indices.indexOf(Math.trunc(value))
+  return repaired < 0 ? undefined : repaired
+}
+
+function repairStrings(v: unknown, cap: number, strCap: number, indices?: number[]): string[] | undefined {
   if (!Array.isArray(v)) return undefined
   const out: string[] = []
-  for (const item of v) {
+  for (const [index, item] of v.entries()) {
     if (out.length >= cap) break
     if (typeof item === 'string') {
       out.push(item.slice(0, strCap))
+      indices?.push(index)
     } else if (item !== null && typeof item === 'object') {
       // 兼容模型误用对象数组（如把 ask_user_question 的 {label,description}
       // 格式错用到 select/radio 的 options）——提取可读字段，而不是静默丢
       // 掉整个选项，让用户看到「选项没列举出来」的空列表。
       const o = item as Record<string, unknown>
-      const s = typeof o.label === 'string' ? o.label
+      const label = typeof o.label === 'string' ? o.label
         : typeof o.value === 'string' ? o.value
         : typeof o.title === 'string' ? o.title
-        : JSON.stringify(item)
-      out.push(s.slice(0, strCap))
+        : undefined
+      // A junk object falls back to its JSON text as the label; an over-deep
+      // one cannot be stringified at all, so drop that option instead of
+      // throwing out of repair.
+      if (label === undefined && jsonValueTooDeep(item, GENUI_LIMITS.maxJsonDepth)) continue
+      out.push((label ?? JSON.stringify(item)).slice(0, strCap))
+      indices?.push(index)
     }
   }
   return out
@@ -1314,7 +1410,13 @@ function repairDiagramZones(v: unknown): GenuiDiagram['zones'] | undefined {
 function repairDiagram(v: unknown): GenuiDiagram | null {
   const o = obj(v)
   if (o === undefined) return null
-  const kind = enu(o.kind, DIAGRAM_KINDS as unknown as readonly GenuiDiagramKind[])
+  // `kind` is optional on the wire: a fence built without it defaults to
+  // `flowchart` (column layout, no coordinates needed). An explicitly invalid
+  // kind still drops the node so the model gets the teaching warning instead
+  // of silently re-labelled geometry.
+  const kind = o.kind === undefined
+    ? 'flowchart'
+    : enu(o.kind, DIAGRAM_KINDS as unknown as readonly GenuiDiagramKind[])
   if (kind === undefined) return null
   const nodes = repairDiagramNodes(o.nodes)
   if (nodes === undefined) return null
@@ -2429,11 +2531,11 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
         break
       }
       if (v.items.length > 8) errors.push(`${at}: 'choices' keeps at most 8 options`)
-      // A submit button that sends nothing is a trap: the reader clicks, the UI
-      // says "sent", and no request exists. Local-only selection needs no button.
+      // Every choices submit must have an action so the selection can be sent.
+      // Prompt the model to supply action instead of silently dropping submit.
       if (typeof v.submit === 'string' && v.submit.trim() !== ''
         && (typeof v.action !== 'string' || v.action.trim() === '')) {
-        errors.push(`${at}: 'choices' with submit requires action — drop submit for a purely local selection`)
+        errors.push(`${at}: 'choices' with submit requires action — add a non-empty action to send the selection`)
       }
       v.items.slice(0, 8).forEach((item: unknown, index: number) => {
         const choice = obj(item)
@@ -2608,6 +2710,9 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       break
     case 'json':
       if (!('value' in v)) errors.push(`${at}: type 'json' requires value`)
+      else if (jsonValueTooDeep(v.value, GENUI_LIMITS.maxJsonDepth)) {
+        errors.push(`${at}.value nesting depth exceeds JSON limit ${GENUI_LIMITS.maxJsonDepth}; flatten or split the value`)
+      }
       break
     case 'code':
       if (typeof v.code !== 'string') errors.push(`${at}: type 'code' requires code (string)`)
@@ -2633,6 +2738,31 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
     case 'entity-card':
       if (typeof v.name !== 'string') errors.push(`${at}: type 'entity-card' requires name (string)`)
       break
+    case 'x-post':
+    case 'linkedin-post': {
+      const author = obj(v.author)
+      if (author === undefined || typeof author.name !== 'string') errors.push(`${at}: type '${type}' requires author.name (string)`)
+      else if (author.avatar !== undefined && safeMediaSrc(author.avatar) === undefined) errors.push(`${at}.author.avatar must be an http(s) or same-origin relative image URL`)
+      const imageLists: Array<[unknown, string]> = []
+      if (type === 'x-post') {
+        if (!Array.isArray(v.posts) || v.posts.length === 0) errors.push(`${at}: type 'x-post' requires posts (non-empty array of {text})`)
+        else {
+          v.posts.slice(0, GENUI_LIMITS.maxXThreadPosts).forEach((post, i) => { const record = obj(post); if (record !== undefined) imageLists.push([record.images, `${at}.posts[${i}].images`]) })
+        }
+        isNum('limit')
+      } else {
+        if (typeof v.text !== 'string') errors.push(`${at}: type 'linkedin-post' requires text (string)`)
+        imageLists.push([v.images, `${at}.images`])
+      }
+      for (const [images, path] of imageLists) {
+        if (images === undefined) continue
+        if (!Array.isArray(images)) { errors.push(`${path} must be an array of image URLs`); continue }
+        images.slice(0, GENUI_LIMITS.maxSocialImages).forEach((src, j) => {
+          if (safeMediaSrc(src) === undefined) errors.push(`${path}[${j}] must be an http(s) or same-origin relative image URL`)
+        })
+      }
+      break
+    }
     case 'popover':
       if (typeof v.label !== 'string' || typeof v.content !== 'string') errors.push(`${at}: type 'popover' requires label and content (strings)`)
       break
@@ -2654,6 +2784,9 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       break
     case 'timeline':
       if (!Array.isArray(v.items)) errors.push(`${at}: type 'timeline' requires items (array)`)
+      break
+    case 'schedule': case 'gantt':
+      validateSchedule(v, at, errors)
       break
     case 'file-tree':
       if (!Array.isArray(v.items)) errors.push(`${at}: type 'file-tree' requires items (array)`)
@@ -2696,7 +2829,9 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
     case 'arrow':
       break
     case 'diagram':
-      if (typeof v.kind !== 'string') errors.push(`${at}: type 'diagram' requires kind (string)`)
+      // Missing `kind` is repaired to `flowchart` before rendering; only a
+      // present-but-wrong kind is a real error worth blocking the fence for.
+      if (v.kind !== undefined && typeof v.kind !== 'string') errors.push(`${at}: type 'diagram' requires kind (string)`)
       if (!Array.isArray(v.nodes)) errors.push(`${at}: type 'diagram' requires nodes (array)`)
       if (v.edges !== undefined && !Array.isArray(v.edges)) errors.push(`${at}: type 'diagram' requires edges (array) when present`)
       break
