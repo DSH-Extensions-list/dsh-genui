@@ -99,7 +99,13 @@ export function installDshGoNative(ctx: Context, fenceEnabled = true): void {
         appendPluginRecord(session: Session,type: typeof RECORD,data: StateRecord): unknown
         pluginRecordOf(event: SessionEvent): {type:string;data:unknown} | undefined
       }
-      try {api = await import('@deepseek-ai/dsh-session') as unknown as typeof api}
+      try {
+        const session = await import('@deepseek-ai/dsh-session')
+        // Harness 0.3 moved the mutable session and its record helpers together.
+        // Keep the optional store import lazy on older hosts and web-only clients.
+        const store = '@deepseek-ai/dsh-session-store'
+        api = ('Session' in session ? session : await import(store)) as unknown as typeof api
+      }
       catch {return unavailable()}
       const {appendPluginRecord,pluginRecordOf} = api
       if (typeof appendPluginRecord !== 'function' || typeof pluginRecordOf !== 'function') {

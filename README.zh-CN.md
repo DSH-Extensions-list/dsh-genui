@@ -8,7 +8,7 @@
 </p>
 
 [![npm version](https://img.shields.io/npm/v/@changfenhuang/dsh-genui.svg?style=flat-square&color=3B82F6)](https://www.npmjs.com/package/@changfenhuang/dsh-genui)
-[![DSH Compatibility](https://img.shields.io/badge/DSH-^0.2.0--rc.1%20||%20^0.2.1--rc.1%20||%20^0.2.2--alpha.2-10B981?style=flat-square)](https://github.com/omdsh-dev/dsh-genui)
+[![DSH Compatibility](https://img.shields.io/badge/DSH-Web%20compatibility-10B981?style=flat-square)](.github/workflows/compatibility.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-amber.svg?style=flat-square)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
 [![Topic: dsh-plugin](https://img.shields.io/badge/ecosystem-dsh--plugin-purple?style=flat-square)](https://github.com/topics/dsh-plugin)
@@ -81,7 +81,7 @@ https://github.com/user-attachments/assets/f5db33ec-7471-4d4a-a85b-79c9962ab4ef
 ### 1. 环境准备
 
 安装前请确认满足以下条件：
-- **DSH 版本**：`^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2`。安装包浏览器验收覆盖 `0.2.0-rc.1`、`0.2.1-rc.3` 与 npm 精确安装的 `0.2.2-rc.5` 和 `0.2.2-alpha.2`。这两个 npm 宿主要求 **Node.js >=24.9.0**。较早的 `0.2.1-rc.4`、`0.2.1-rc.5` 和 `0.2.2-rc.1` 继续执行公开接口、完整测试和构建检查。
+- **DSH 兼容性**：安装包在真实 Web 回放会话中验证从 `0.2.0-rc.1` 到 `0.2.3-alpha.4` 的 22 个 npm 精确版本。**唯一例外：不支持原版 `0.2.3-alpha.1`**，该版本在加载插件前就[启动失败](https://github.com/deepseek-ai/deepseek-harness/discussions/14062)，请升级到 `0.2.3-alpha.2` 或更新版本。Web 矩阵使用 Node.js 24.22.3，不代表原生 Desktop 已验收。
 - **pnpm 处于 PATH 中**：`dsh plugin` 底层依赖 pnpm。如尚未安装，请执行 `corepack enable` 或 `npm i -g pnpm`，之后**重新打开终端**，确认 `pnpm -v` 可正常输出。
 
 ### 2. 一键安装与激活
@@ -141,6 +141,8 @@ dsh-genui 核心能力矩阵
 - **零破坏降级**：若未安装或禁用插件，`dsh-ui` 围栏将退回为优雅的 Markdown 代码块，绝不破坏会话内容。
 
 ### 2. 🎨 30+ 丰富组件生态 (Components Matrix)
+- **自由展示区（`visual`）**。模型可以在回复里排一张票、预览界面、画示意图，或做一个能直接操作的小工具。每块接收一段自包含的 HTML，可以内嵌 CSS、SVG 和 JavaScript。
+  - 组件选集里的「印间」海报编辑器支持修改标题、切换配色和图案、调整线条密度，以及在编辑和预览之间切换。[组件选集](https://omdsh-dev.github.io/dsh-genui/anthology.html) · [原型源码](src/client/examples/poster-studio.ts)
 - **展示与排版**：包含指标卡（`stat`，支持 Hero 超大字号与微趋势线 Sparkline）、表格（`table`）、时间线（`timeline`）、代码对比（`diff`）、步骤条（`steps`）、文件树（`file-tree`，支持点击展开折叠）、提示卡（`callout`）、徽章（`badge`）等。
 - **内容字号**：卡片字号会随宿主「设置 → 外观 → 内容字号」增大；宿主设置为 17px 或更小时保留各组件原有字号。独立导出的 HTML 保留原有字号。
 - **高级表格**：
@@ -177,7 +179,7 @@ dsh-genui 核心能力矩阵
   - **探索成就**：内置 12 项探索趣味成就，本地计数记录使用足迹。
 
 ### 6. 🛡️ 安全沙箱与容错自愈 (Safety & Self-Healing)
-- **严格安全防线**：所有组件严格受白名单结构约束，杜绝一切外部代码注入与 `eval` 执行；**严禁索取与收集密码、API Key 等任何敏感凭据**，密码类输入强制打码且绝不持久化。
+- GenUI 会校验组件字段。`visual` 的内容和脚本在与聊天页面隔离的浏览器沙箱中运行。GenUI 禁止索取密码、API Key 等敏感凭据，原生密码输入框始终打码且不持久化。
 - **同回合轮内自修 (Fence Steer Repair)**：若模型生成的 `dsh-ui` 围栏存在格式缺陷，插件自动捕获错误并在**同一回合内**将精确节点诊断反馈给模型，触发自主纠正与重发（可配置 `fenceFeedback: false` 关闭）。
 - **节点级自愈降级**：单个语法异常节点被静默舍弃，同级其他正常组件继续完好渲染，绝不因个别节点错误拖垮整屏界面；Mermaid 常见语法缺陷自动修复重试。
 
@@ -301,7 +303,7 @@ Windows CI 校验检出后的 `SKILL.md` 文档头和示例，并执行 `npm pac
 
 CI 与发布任务通过 `scripts/prepare-published-host.mjs` 从 npm 安装精确的 `0.2.2-rc.5` 和 `0.2.2-alpha.2`，在独立 Web 配置中验收插件安装包。设置 `DSH_HOST_LAYOUT=registry` 和精确的 `DSH_HOST_VERSION`，并使用脚本返回的 `DSH_ROOT`、`DSH_BIN`。脚本根据宿主发布清单固定 Cordis 依赖版本。图片集合、计算字段和 Linux 地图验收使用官方本地回放。源码宿主继续固定到官方标签，第三方侧栏接入在 `0.2.1-rc.3` 上验收。
 
-`0.2.3-alpha.3` 在 Node.js `24.22.3` 上加载 GenUI 安装包，用宿主的真实服务验证提示词组装。浏览器与提示词检查都通过后，才会发布到 npm。Android 真机和原 Windows Desktop 环境各有独立的验收步骤。
+CI 用正式打包后的插件在 `0.2.3-alpha.3` 与 `0.2.3-alpha.4` 上验收提示词组装和真实 Web 会话，使用 Node.js `24.22.3`。[精确版本矩阵](scripts/compat-host-versions.json) 对从 0.2.0-rc.1 到 0.2.3-alpha.4 的 23 个 npm 已发布版本逐个安装同一份包、验证真实 Web 会话里的表格与时间表，并确认一次按钮动作只回传一次。整个矩阵和既有深度检查通过后，发版流程发布的就是这份包。Web 验收不等同于原生 Desktop 或移动设备实机验收。
 
 - **视觉回归 E2E（无需模型 API Key）**：
   ```sh
@@ -391,7 +393,7 @@ dsh plugin --profile web add @changfenhuang/dsh-genui
 <details>
 <summary><strong>Q: 渲染 dsh-ui 时界面出现白屏？</strong></summary>
 
-当前版本要求 DSH `^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2`。如运行在较老版本的 DSH 上可能存在 React 上下文兼容问题，请升级 DSH 宿主。
+当前版本要求 DSH `^0.2.0-rc.1 <0.2.3-alpha.1 || ^0.2.1-alpha.1 <0.2.3-alpha.1 || ^0.2.2-alpha.2 <0.2.3-alpha.1 || ^0.2.3-alpha.2`。如运行在较老版本的 DSH 上可能存在 React 上下文兼容问题，请升级 DSH 宿主。
 </details>
 
 ---

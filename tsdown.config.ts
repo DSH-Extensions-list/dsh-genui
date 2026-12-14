@@ -23,10 +23,12 @@ const PROJECT_ROOT = dirname(fileURLToPath(import.meta.url))
 
 /** Module-table entries this bundle may leave external: platform seed rows
  * (react family, cordis, ui-primitives) answered by the loader's require.
- * `react-dom/client` joins the list for the DOM render channel (pure-plugin
- * fence rendering on pristine hosts mounts its own React roots). */
+ * `react-dom` and `react-dom/client` join the list for the DOM render channel
+ * (pure-plugin fence rendering mounts its own React roots): a bundled
+ * react-dom would pair with the host's external React and crash on
+ * `ReactCurrentBatchConfig` whenever their majors differ. */
 const EXTERNALS = [
-  'react', 'react/jsx-runtime', 'react-dom/client', '@deepseek-ai/cordis', '@deepseek-ai/dsh-client-ui-primitives',
+  'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis', '@deepseek-ai/dsh-client-ui-primitives',
 ]
 
 const CSS_VIRTUAL_PREFIX = '\0dsh-css:'
@@ -367,7 +369,7 @@ const libConfig: UserConfig = {
   // The native projection (dsh-go) counts X posts with twitter-text too: bundle
   // it with the same polyfill-free resolution instead of loading core-js into
   // the host process at runtime.
-  deps: { alwaysBundle: TWITTER_TEXT_PACKAGES },
+  deps: { alwaysBundle: TWITTER_TEXT_PACKAGES, neverBundle: ['@deepseek-ai/dsh-session-store'] },
   plugins: [twitterTextPlugin()],
   // Cleanup happens in the build script (`rm -rf lib` before tsc): tsdown
   // must never wipe lib/types (tsc's declaration output) mid-pipeline.
