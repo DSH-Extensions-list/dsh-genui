@@ -7,7 +7,7 @@ const pkg = JSON.parse(await readFile('package.json', 'utf8')) as {
   engines: { dsh: string }
 }
 const dshPeers = Object.entries(pkg.peerDependencies).filter(([name]) => name.startsWith('@deepseek-ai/dsh-'))
-const supportedRange = '^0.2.0-rc.1 <0.2.3-alpha.1 || ^0.2.1-alpha.1 <0.2.3-alpha.1 || ^0.2.2-alpha.2 <0.2.3-alpha.1 || ^0.2.3-alpha.2'
+const supportedRange = '^0.2.0-rc.1 <0.2.3-alpha.1 || ^0.2.1-alpha.1 <0.2.3-alpha.1 || ^0.2.2-alpha.2 <0.2.3-alpha.1 || ^0.2.3-alpha.2 || 0.3.0-rc.1'
 const compatibilityVersions = JSON.parse(await readFile('scripts/compat-host-versions.json', 'utf8')) as string[]
 const versionCases = [
   ['0.1.2-rc.1', false],
@@ -33,7 +33,8 @@ const versionCases = [
   ['0.2.3-alpha.2', true],
   ['0.2.3-alpha.3', true],
   ['0.2.3-alpha.4', true],
-  ['0.3.0-rc.1', false],
+  ['0.3.0-rc.1', true],
+  ['0.3.0-rc.2', false],
   ['0.3.0', false],
   ['1.0.0', false],
 ] as const
